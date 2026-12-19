@@ -151,6 +151,13 @@ export default function App() {
       if (cancelled) return;
       if (event === 'SIGNED_OUT' || !session?.user) {
         setAdminUserEmail(null);
+        return;
+      }
+      if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        void verifyCurrentSupabaseAdmin().then((adminRes) => {
+          if (cancelled) return;
+          setAdminUserEmail(adminRes.authenticated ? adminRes.email : null);
+        });
       }
     });
 

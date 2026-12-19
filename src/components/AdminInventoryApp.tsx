@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   Database,
@@ -17,19 +18,15 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
-  UserPlus,
   X,
 } from 'lucide-react';
 import { WatchMovement, StrapCategory } from '../data/products';
 import { storeConfig } from '../config/store';
 import {
   InventoryWatch,
-  claimInitialAdmin,
   compressWatchImageFile,
   createInventoryWatch,
-  hasAdminConfigured,
   isSafeImageSrc,
-  verifyAdminLogin,
 } from '../utils/inventoryStorage';
 import { signInSupabaseAdmin } from '../services/supabaseInventory';
 import { WatchImage } from './WatchImage';
@@ -73,12 +70,9 @@ export function AdminInventoryApp({
   onResetInventory,
   onClearStorageError,
 }: AdminInventoryAppProps) {
-  // Auth & first-run setup state
-  const [adminConfigured, setAdminConfigured] = useState<boolean>(() => hasAdminConfigured());
-  const showInitialSetup = !supabaseEnabled && !adminConfigured;
+  // Auth state (strictly verified against public.admin_users in Supabase)
   const [loginUser, setLoginUser] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [isSubmittingAuth, setIsSubmittingAuth] = useState(false);
@@ -142,40 +136,16 @@ export function AdminInventoryApp({
     }, 2800);
   };
 
-  const handleSetupAdminSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSubmittingAuth) return;
-    setLoginError(null);
-
-    if (loginPassword !== confirmPassword) {
-      setLoginError('Las contraseñas no coinciden. Verifica e intenta de nuevo.');
-      return;
-    }
-
-    setIsSubmittingAuth(true);
-    try {
-      const result = await claimInitialAdmin(loginUser, loginPassword);
-      if (result.ok) {
-        setAdminConfigured(true);
-        setLoginPassword('');
-        setConfirmPassword('');
-        setFailedAttempts(0);
-        setLockoutUntil(null);
-        onLoginSuccess(result.email);
-      } else {
-        setLoginError(result.error);
-        if (hasAdminConfigured()) {
-          setAdminConfigured(true);
-        }
-      }
-    } finally {
-      setIsSubmittingAuth(false);
-    }
-  };
-
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmittingAuth) return;
+
+    if (!supabaseEnabled) {
+      setLoginError(
+        'La conexión con Supabase no está configurada. Configura VITE_SUPABASE_URL y VITE_SUPABASE_ANON_KEY para iniciar sesión.'
+      );
+      return;
+    }
 
     if (lockoutUntil && Date.now() < lockoutUntil) {
       setLoginError(
@@ -187,9 +157,7 @@ export function AdminInventoryApp({
     setLoginError(null);
     setIsSubmittingAuth(true);
     try {
-      const result = supabaseEnabled
-        ? await signInSupabaseAdmin(loginUser, loginPassword)
-        : await verifyAdminLogin(loginUser, loginPassword);
+      const result = await signInSupabaseAdmin(loginUser, loginPassword);
       if (result.ok) {
         setFailedAttempts(0);
         setLockoutUntil(null);
@@ -204,9 +172,7 @@ export function AdminInventoryApp({
           setLockoutUntil(until);
           setLoginError('Demasiados intentos fallidos. Acceso bloqueado temporalmente por 60 segundos.');
         } else {
-          setLoginError(
-            `${result.error} (Intento ${nextAttempts} de 5)`
-          );
+          setLoginError(`${result.error} (Intento ${nextAttempts} de 5)`);
         }
       }
     } finally {
@@ -424,7 +390,7 @@ export function AdminInventoryApp({
   }, [inventory, searchQuery, stockFilter]);
 
   // ---------------------------------------------------------------------------
-  // 1. SEPARATE ADMIN LOGIN / FIRST-RUN SETUP VIEW
+  // 1. SEPARATE ADMIN LOGIN VIEW (NO PUBLIC SIGN-UP; VALIDATED VIA admin_users)
   // ---------------------------------------------------------------------------
   if (!isAuthenticated) {
     return (
@@ -458,193 +424,108 @@ export function AdminInventoryApp({
           <div className="w-full max-w-md bg-[#121212] border border-[#262626] rounded-xl p-6 sm:p-8 shadow-2xl space-y-6">
             <div className="space-y-2 text-center">
               <div className="w-12 h-12 mx-auto rounded-full bg-[#080808] border border-[#262626] flex items-center justify-center">
-                {!showInitialSetup ? (
-                  <Lock className="w-5 h-5 text-[#D9A45B]" aria-hidden="true" />
-                ) : (
-                  <UserPlus className="w-5 h-5 text-[#D9A45B]" aria-hidden="true" />
-                )}
+                <Lock className="w-5 h-5 text-[#D9A45B]" aria-hidden="true" />
               </div>
               <h1 className="font-display text-2xl font-semibold text-[#FAFAFA] tracking-[0.04em]">
-                {!showInitialSetup ? 'Panel de Inventario' : 'Configurar Administrador Inicial'}
+                Panel de Inventario
               </h1>
               <p className="text-sm text-[#A1A1AA]">
-                {supabaseEnabled
-                  ? 'Inicia sesión con tu cuenta de administrador registrada en Supabase para gestionar el catálogo y existencias.'
-                  : !showInitialSetup
-                  ? 'Inicia sesión con tu cuenta de administrador para añadir, modificar o eliminar relojes y existencias.'
-                  : 'Crea la cuenta única de administrador para este dispositivo. Tras configurarla, el registro público queda bloqueado.'}
+                Acceso exclusivo para administradores autorizados en la base de datos.
               </p>
             </div>
 
-            {showInitialSetup ? (
-              <form onSubmit={handleSetupAdminSubmit} className="space-y-4">
-                <div>
-                  <label
-                    htmlFor="admin-setup-email"
-                    className="block text-xs tracking-[0.14em] uppercase text-[#A1A1AA] font-medium mb-1.5"
-                  >
-                    Correo del administrador
-                  </label>
-                  <input
-                    id="admin-setup-email"
-                    type="email"
-                    autoComplete="email"
-                    value={loginUser}
-                    onChange={(e) => setLoginUser(e.target.value)}
-                    placeholder="admin@tutienda.com"
-                    required
-                    className="w-full h-11 px-3.5 bg-[#080808] border border-[#262626] rounded text-sm text-[#FAFAFA] placeholder:text-[#A1A1AA]/50 focus:outline-none focus:border-[#D9A45B] transition-colors"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="admin-setup-password"
-                    className="block text-xs tracking-[0.14em] uppercase text-[#A1A1AA] font-medium mb-1.5"
-                  >
-                    Contraseña (mín. 8 caracteres, letras y números)
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="admin-setup-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      minLength={8}
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="Crea una contraseña segura"
-                      required
-                      className="w-full h-11 pl-3.5 pr-11 bg-[#080808] border border-[#262626] rounded text-sm text-[#FAFAFA] placeholder:text-[#A1A1AA]/50 focus:outline-none focus:border-[#D9A45B] transition-colors"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#A1A1AA] hover:text-[#FAFAFA] rounded cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="admin-setup-confirm"
-                    className="block text-xs tracking-[0.14em] uppercase text-[#A1A1AA] font-medium mb-1.5"
-                  >
-                    Confirmar contraseña
-                  </label>
-                  <input
-                    id="admin-setup-confirm"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    minLength={8}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Repite tu contraseña"
-                    required
-                    className="w-full h-11 px-3.5 bg-[#080808] border border-[#262626] rounded text-sm text-[#FAFAFA] placeholder:text-[#A1A1AA]/50 focus:outline-none focus:border-[#D9A45B] transition-colors"
-                  />
-                </div>
-
-                {loginError && (
-                  <p
-                    role="alert"
-                    className="text-xs text-[#F87171] bg-[#F87171]/10 border border-[#F87171]/30 rounded px-3 py-2.5"
-                  >
-                    {loginError}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isSubmittingAuth}
-                  className="w-full h-11 inline-flex items-center justify-center gap-2 text-xs font-semibold tracking-[0.12em] uppercase bg-[#D9A45B] text-[#080808] hover:bg-[#E8BC7B] disabled:opacity-50 rounded transition-colors cursor-pointer"
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  {isSubmittingAuth ? 'Cifrando acceso...' : 'Registrar Administrador y Entrar'}
-                </button>
-              </form>
-            ) : (
-              <form onSubmit={handleLoginSubmit} className="space-y-4">
-                <div>
-                  <label
-                    htmlFor="admin-user-input"
-                    className="block text-xs tracking-[0.14em] uppercase text-[#A1A1AA] font-medium mb-1.5"
-                  >
-                    Correo del administrador
-                  </label>
-                  <input
-                    id="admin-user-input"
-                    type="email"
-                    autoComplete="username"
-                    value={loginUser}
-                    onChange={(e) => setLoginUser(e.target.value)}
-                    placeholder="admin@tutienda.com"
-                    required
-                    disabled={lockoutSecondsLeft > 0}
-                    className="w-full h-11 px-3.5 bg-[#080808] border border-[#262626] rounded text-sm text-[#FAFAFA] placeholder:text-[#A1A1AA]/50 disabled:opacity-50 focus:outline-none focus:border-[#D9A45B] transition-colors"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="admin-password-input"
-                    className="block text-xs tracking-[0.14em] uppercase text-[#A1A1AA] font-medium mb-1.5"
-                  >
-                    Contraseña
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="admin-password-input"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="current-password"
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="Ingresa tu contraseña"
-                      required
-                      disabled={lockoutSecondsLeft > 0}
-                      className="w-full h-11 pl-3.5 pr-11 bg-[#080808] border border-[#262626] rounded text-sm text-[#FAFAFA] placeholder:text-[#A1A1AA]/50 disabled:opacity-50 focus:outline-none focus:border-[#D9A45B] transition-colors"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#A1A1AA] hover:text-[#FAFAFA] rounded cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                {loginError && (
-                  <p
-                    role="alert"
-                    className="text-xs text-[#F87171] bg-[#F87171]/10 border border-[#F87171]/30 rounded px-3 py-2.5"
-                  >
-                    {loginError}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={isSubmittingAuth || lockoutSecondsLeft > 0}
-                  className="w-full h-11 inline-flex items-center justify-center gap-2 text-xs font-semibold tracking-[0.12em] uppercase bg-[#D9A45B] text-[#080808] hover:bg-[#E8BC7B] disabled:opacity-50 rounded transition-colors cursor-pointer"
-                >
-                  <ShieldCheck className="w-4 h-4" />
-                  {lockoutSecondsLeft > 0
-                    ? `Bloqueado (${lockoutSecondsLeft}s)`
-                    : isSubmittingAuth
-                    ? 'Verificando...'
-                    : 'Ingresar al Inventario'}
-                </button>
-              </form>
+            {!supabaseEnabled && (
+              <div
+                role="alert"
+                className="flex items-start gap-2.5 text-xs text-[#FCD34D] bg-[#D9A45B]/10 border border-[#D9A45B]/35 rounded px-3.5 py-3 leading-relaxed"
+              >
+                <AlertTriangle className="w-4 h-4 text-[#D9A45B] shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  Base de datos no conectada. Configura <code className="text-[#FAFAFA]">VITE_SUPABASE_URL</code> y{' '}
+                  <code className="text-[#FAFAFA]">VITE_SUPABASE_ANON_KEY</code> para validar cuentas contra la tabla{' '}
+                  <code className="text-[#FAFAFA]">admin_users</code>.
+                </span>
+              </div>
             )}
 
+            <form onSubmit={handleLoginSubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="admin-user-input"
+                  className="block text-xs tracking-[0.14em] uppercase text-[#A1A1AA] font-medium mb-1.5"
+                >
+                  Correo del administrador
+                </label>
+                <input
+                  id="admin-user-input"
+                  type="email"
+                  autoComplete="username"
+                  value={loginUser}
+                  onChange={(e) => setLoginUser(e.target.value)}
+                  placeholder="admin@tutienda.com"
+                  required
+                  disabled={!supabaseEnabled || lockoutSecondsLeft > 0}
+                  className="w-full h-11 px-3.5 bg-[#080808] border border-[#262626] rounded text-sm text-[#FAFAFA] placeholder:text-[#A1A1AA]/50 disabled:opacity-50 focus:outline-none focus:border-[#D9A45B] transition-colors"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="admin-password-input"
+                  className="block text-xs tracking-[0.14em] uppercase text-[#A1A1AA] font-medium mb-1.5"
+                >
+                  Contraseña
+                </label>
+                <div className="relative">
+                  <input
+                    id="admin-password-input"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Ingresa tu contraseña"
+                    required
+                    disabled={!supabaseEnabled || lockoutSecondsLeft > 0}
+                    className="w-full h-11 pl-3.5 pr-11 bg-[#080808] border border-[#262626] rounded text-sm text-[#FAFAFA] placeholder:text-[#A1A1AA]/50 disabled:opacity-50 focus:outline-none focus:border-[#D9A45B] transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ocultar contraseña' : 'Ver contraseña'}
+                    disabled={!supabaseEnabled}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-[#A1A1AA] hover:text-[#FAFAFA] disabled:opacity-40 rounded cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {loginError && (
+                <p
+                  role="alert"
+                  className="text-xs text-[#F87171] bg-[#F87171]/10 border border-[#F87171]/30 rounded px-3 py-2.5"
+                >
+                  {loginError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={!supabaseEnabled || isSubmittingAuth || lockoutSecondsLeft > 0}
+                className="w-full h-11 inline-flex items-center justify-center gap-2 text-xs font-semibold tracking-[0.12em] uppercase bg-[#D9A45B] text-[#080808] hover:bg-[#E8BC7B] disabled:opacity-50 disabled:cursor-not-allowed rounded transition-colors cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                {lockoutSecondsLeft > 0
+                  ? `Bloqueado (${lockoutSecondsLeft}s)`
+                  : isSubmittingAuth
+                  ? 'Verificando en base de datos...'
+                  : 'Ingresar al Inventario'}
+              </button>
+            </form>
+
             <p className="pt-4 border-t border-[#262626] text-[11px] text-[#A1A1AA]/80 leading-relaxed text-center">
-              {supabaseEnabled
-                ? 'Autenticación gestionada por Supabase Auth y validada mediante políticas RLS en servidor.'
-                : 'Acceso protegido con derivación PBKDF2-SHA256 en este navegador. La sesión se cierra automáticamente al recargar la página.'}
+              El registro desde la web está deshabilitado. Solo las cuentas autorizadas en la tabla{' '}
+              <span className="text-[#FAFAFA]">admin_users</span> pueden acceder al inventario.
             </p>
           </div>
         </main>

@@ -377,6 +377,33 @@ export async function seedDefaultCatalogInSupabase(): Promise<
   return { ok: true, items: fetched.items };
 }
 
+const VALID_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+
+async function fetchAuthorizedAdminRecord(userId: string, expectedEmail: string) {
+  if (!supabase) return null;
+  const normalizedExpected = expectedEmail.trim().toLowerCase();
+
+  const { data: adminRow, error } = await supabase
+    .from('admin_users')
+    .select('user_id, email')
+    .eq('user_id', userId)
+    .maybeSingle();
+
+  if (error || !adminRow || typeof adminRow.email !== 'string') {
+    return null;
+  }
+
+  const normalizedRowEmail = adminRow.email.trim().toLowerCase();
+  if (normalizedRowEmail !== normalizedExpected) {
+    return null;
+  }
+
+  return {
+    userId: adminRow.user_id,
+    email: normalizedRowEmail,
+  };
+}
+
 export async function verifyCurrentSupabaseAdmin(): Promise<{
   authenticated: boolean;
   email: string | null;
@@ -389,28 +416,23 @@ export async function verifyCurrentSupabaseAdmin(): Promise<{
   const {
     data: { session },
   } = await supabase.auth.getSession();
-  if (!session?.user) {
+  if (!session?.user || !session.user.email) {
     return { authenticated: false, email: null };
   }
 
-  const { data: adminRow, error } = await supabase
-    .from('admin_users')
-    .select('user_id, email')
-    .eq('user_id', session.user.id)
-    .maybeSingle();
-
-  if (error || !adminRow) {
+  const authorized = await fetchAuthorizedAdminRecord(session.user.id, session.user.email);
+  if (!authorized) {
     await supabase.auth.signOut();
     return {
       authenticated: false,
       email: null,
-      error: 'Esta cuenta no está registrada en la tabla de administradores autorizados.',
+      error: 'Esta cuenta no está registrada en la tabla admin_users de la base de datos.',
     };
   }
 
   return {
     authenticated: true,
-    email: adminRow.email ?? session.user.email ?? 'admin',
+    email: authorized.email,
   };
 }
 
@@ -419,12 +441,15 @@ export async function signInSupabaseAdmin(
   passwordInput: string
 ): Promise<{ ok: true; email: string } | { ok: false; error: string }> {
   if (!supabase) {
-    return { ok: false, error: 'Supabase no está configurado.' };
+    return {
+      ok: false,
+      error: 'La base de datos Supabase no está configurada. No se puede validar tu cuenta.',
+    };
   }
 
   const email = sanitizeTextField(emailInput, 120).toLowerCase();
-  if (!email || !passwordInput) {
-    return { ok: false, error: 'Ingresa tu correo y contraseña de administrador.' };
+  if (!VALID_EMAIL_REGEX.test(email) || !passwordInput) {
+    return { ok: false, error: 'Ingresa un correo electrónico válido y tu contraseña.' };
   }
 
   const { data, error } = await supabase.auth.signInWithPassword({
@@ -432,26 +457,21 @@ export async function signInSupabaseAdmin(
     password: passwordInput,
   });
 
-  if (error || !data.user) {
-    return { ok: false, error: 'Correo o contraseña inválidos en Supabase.' };
+  if (error || !data.user || !data.user.email) {
+    return { ok: false, error: 'Correo o contraseña incorrectos.' };
   }
 
-  const { data: adminRow, error: adminErr } = await supabase
-    .from('admin_users')
-    .select('user_id, email')
-    .eq('user_id', data.user.id)
-    .maybeSingle();
-
-  if (adminErr || !adminRow) {
+  const authorized = await fetchAuthorizedAdminRecord(data.user.id, data.user.email);
+  if (!authorized) {
     await supabase.auth.signOut();
     return {
       ok: false,
       error:
-        'Inicio de sesión válido, pero este usuario no está autorizado en la tabla admin_users.',
+        'Acceso denegado. Esta cuenta no coincide con ningún administrador autorizado en la tabla admin_users.',
     };
   }
 
-  return { ok: true, email: adminRow.email ?? data.user.email ?? email };
+  return { ok: true, email: authorized.email };
 }
 
 export async function signOutSupabaseAdmin(): Promise<void> {
