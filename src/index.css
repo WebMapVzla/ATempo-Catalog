@@ -1,0 +1,122 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Cinzel", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+
+  --color-atempo-bg: #080808;
+  --color-atempo-surface: #121212;
+  --color-atempo-surface-elevated: #1A1A1A;
+  --color-atempo-border: #262626;
+  --color-atempo-gold: #D9A45B;
+  --color-atempo-gold-hover: #E8BC7B;
+  --color-atempo-text: #FAFAFA;
+  --color-atempo-muted: #A1A1AA;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #080808;
+    color: #FAFAFA;
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+/* Light neutral marbled studio backdrop reserved for watch photography frames */
+.watch-stage-marble {
+  background-color: #F6F6F6;
+  background-image:
+    radial-gradient(ellipse at 18% 20%, rgba(255, 255, 255, 0.95) 0%, rgba(245, 245, 245, 0.3) 55%, transparent 75%),
+    radial-gradient(ellipse at 85% 82%, rgba(212, 212, 216, 0.32) 0%, transparent 62%),
+    linear-gradient(132deg, #FAFAFA 0%, #EFEFEF 48%, #F7F7F7 100%);
+}
+
+/* Subtle horizontal scrollbar hiding for gallery strips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Luxury horology skeleton shimmer (GPU compositor-only transform sweep) */
+@keyframes atempo-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.skeleton-dark,
+.skeleton-studio {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.skeleton-dark {
+  background-color: #161618;
+}
+
+.skeleton-dark::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(250, 250, 250, 0.045) 38%,
+    rgba(217, 164, 91, 0.11) 52%,
+    rgba(250, 250, 250, 0.045) 66%,
+    transparent 100%
+  );
+  animation: atempo-shimmer 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+}
+
+.skeleton-studio {
+  background-color: #E7E7EA;
+}
+
+.skeleton-studio::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.55) 45%,
+    rgba(255, 255, 255, 0.85) 52%,
+    rgba(255, 255, 255, 0.55) 60%,
+    transparent 100%
+  );
+  animation: atempo-shimmer 1.55s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+  .skeleton-dark::after,
+  .skeleton-studio::after {
+    animation: none !important;
+    display: none;
+  }
+}

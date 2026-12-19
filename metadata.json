@@ -1,0 +1,6 @@
+{
+  "name": "ATempo — Relojería en Venezuela",
+  "description": "Catálogo oficial de ATempo en Lechería, Venezuela. Descubre la elegancia con nuestra colección de relojes POEDAGAR y WINNER automático. Envíos 24-48 horas a toda Venezuela.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
