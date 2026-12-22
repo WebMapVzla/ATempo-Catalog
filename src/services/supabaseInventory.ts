@@ -379,8 +379,17 @@ export async function seedDefaultCatalogInSupabase(): Promise<
 
 const VALID_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
-async function fetchAuthorizedAdminRecord(userId: string, expectedEmail: string) {
-  if (!supabase) return null;
+type AdminCheckResult =
+  | { ok: true; userId: string; email: string }
+  | { ok: false; error: string };
+
+async function fetchAuthorizedAdminRecord(
+  userId: string,
+  expectedEmail: string
+): Promise<AdminCheckResult> {
+  if (!supabase) {
+    return { ok: false, error: 'La base de datos Supabase no está configurada.' };
+  }
   const normalizedExpected = expectedEmail.trim().toLowerCase();
 
   const { data: adminRow, error } = await supabase
@@ -389,16 +398,32 @@ async function fetchAuthorizedAdminRecord(userId: string, expectedEmail: string)
     .eq('user_id', userId)
     .maybeSingle();
 
-  if (error || !adminRow || typeof adminRow.email !== 'string') {
-    return null;
+  if (error) {
+    const code = sanitizeTextField(error.code ?? '', 20);
+    const msg = sanitizeTextField(error.message ?? '', 120);
+    return {
+      ok: false,
+      error: `Error al consultar la tabla admin_users (${code || 'DB'}: ${msg || 'verifica que schema.sql esté ejecutado y las políticas RLS estén activas'}).`,
+    };
+  }
+
+  if (!adminRow || typeof adminRow.email !== 'string') {
+    return {
+      ok: false,
+      error: `La cuenta "${normalizedExpected}" inició sesión correctamente, pero no aparece registrada en la tabla admin_users.`,
+    };
   }
 
   const normalizedRowEmail = adminRow.email.trim().toLowerCase();
   if (normalizedRowEmail !== normalizedExpected) {
-    return null;
+    return {
+      ok: false,
+      error: `El correo en admin_users no coincide con "${normalizedExpected}". Verifica el registro en Supabase.`,
+    };
   }
 
   return {
+    ok: true,
     userId: adminRow.user_id,
     email: normalizedRowEmail,
   };
@@ -420,19 +445,19 @@ export async function verifyCurrentSupabaseAdmin(): Promise<{
     return { authenticated: false, email: null };
   }
 
-  const authorized = await fetchAuthorizedAdminRecord(session.user.id, session.user.email);
-  if (!authorized) {
+  const check = await fetchAuthorizedAdminRecord(session.user.id, session.user.email);
+  if (!check.ok) {
     await supabase.auth.signOut();
     return {
       authenticated: false,
       email: null,
-      error: 'Esta cuenta no está registrada en la tabla admin_users de la base de datos.',
+      error: check.error,
     };
   }
 
   return {
     authenticated: true,
-    email: authorized.email,
+    email: check.email,
   };
 }
 
@@ -459,6 +484,7 @@ export async function signInSupabaseAdmin(
 
   if (error || !data.user || !data.user.email) {
     const rawMsg = (error?.message ?? '').toLowerCase();
+    const cleanDetail = sanitizeTextField(error?.message ?? '', 120);
     if (rawMsg.includes('email not confirmed')) {
       return {
         ok: false,
@@ -486,23 +512,31 @@ export async function signInSupabaseAdmin(
           'No se pudo conectar con Supabase. Verifica que VITE_SUPABASE_URL sea correcta y tengas conexión.',
       };
     }
+    if (rawMsg.includes('provider') && rawMsg.includes('disabled')) {
+      return {
+        ok: false,
+        error:
+          'El inicio de sesión con Email está desactivado en Supabase (Authentication → Sign In / Providers → Email).',
+      };
+    }
     return {
       ok: false,
-      error: 'Correo o contraseña incorrectos en Authentication → Users.',
+      error: cleanDetail
+        ? `Supabase rechazó el inicio de sesión: ${cleanDetail}`
+        : 'Correo o contraseña incorrectos en Authentication → Users.',
     };
   }
 
-  const authorized = await fetchAuthorizedAdminRecord(data.user.id, data.user.email);
-  if (!authorized) {
+  const check = await fetchAuthorizedAdminRecord(data.user.id, data.user.email);
+  if (!check.ok) {
     await supabase.auth.signOut();
     return {
       ok: false,
-      error:
-        'Acceso denegado. Esta cuenta no coincide con ningún administrador autorizado en la tabla admin_users.',
+      error: check.error,
     };
   }
 
-  return { ok: true, email: authorized.email };
+  return { ok: true, email: check.email };
 }
 
 export async function signOutSupabaseAdmin(): Promise<void> {
