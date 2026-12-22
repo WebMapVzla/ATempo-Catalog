@@ -458,7 +458,38 @@ export async function signInSupabaseAdmin(
   });
 
   if (error || !data.user || !data.user.email) {
-    return { ok: false, error: 'Correo o contraseña incorrectos.' };
+    const rawMsg = (error?.message ?? '').toLowerCase();
+    if (rawMsg.includes('email not confirmed')) {
+      return {
+        ok: false,
+        error:
+          'Este correo no está confirmado en Supabase. Activa "Auto Confirm User" o confírmalo en Authentication → Users.',
+      };
+    }
+    if (rawMsg.includes('invalid api key') || rawMsg.includes('api key')) {
+      return {
+        ok: false,
+        error:
+          'La clave pública de Supabase (VITE_SUPABASE_ANON_KEY) no es válida. Verifica la clave en Vercel y haz Redeploy.',
+      };
+    }
+    if (rawMsg.includes('too many requests') || rawMsg.includes('rate limit')) {
+      return {
+        ok: false,
+        error: 'Demasiados intentos en Supabase. Espera un minuto antes de volver a intentar.',
+      };
+    }
+    if (rawMsg.includes('fetch') || rawMsg.includes('network')) {
+      return {
+        ok: false,
+        error:
+          'No se pudo conectar con Supabase. Verifica que VITE_SUPABASE_URL sea correcta y tengas conexión.',
+      };
+    }
+    return {
+      ok: false,
+      error: 'Correo o contraseña incorrectos en Authentication → Users.',
+    };
   }
 
   const authorized = await fetchAuthorizedAdminRecord(data.user.id, data.user.email);

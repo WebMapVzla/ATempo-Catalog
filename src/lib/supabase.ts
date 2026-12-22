@@ -1,8 +1,16 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
-const rawSupabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() ?? '';
-const rawSupabaseAnonKey =
-  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ?? '';
+function cleanEnvValue(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+}
+
+const rawSupabaseUrl = cleanEnvValue(import.meta.env.VITE_SUPABASE_URL);
+const rawSupabaseAnonKey = cleanEnvValue(
+  import.meta.env.VITE_SUPABASE_ANON_KEY ??
+    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ??
+    import.meta.env.VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY
+);
 
 function isValidSupabaseUrl(url: string): boolean {
   if (!url) return false;
@@ -15,7 +23,12 @@ function isValidSupabaseUrl(url: string): boolean {
 }
 
 function isValidAnonKey(key: string): boolean {
-  return key.length >= 20 && !key.includes('YOUR_') && !key.includes('MY_');
+  return (
+    key.length >= 20 &&
+    !key.includes('YOUR_') &&
+    !key.includes('MY_') &&
+    !key.startsWith('sb_secret_')
+  );
 }
 
 const configured = isValidSupabaseUrl(rawSupabaseUrl) && isValidAnonKey(rawSupabaseAnonKey);
