@@ -12,13 +12,17 @@ const rawSupabaseAnonKey = cleanEnvValue(
     import.meta.env.VITE_SUPABASE_PUBLISHABLE_DEFAULT_KEY
 );
 
-function isValidSupabaseUrl(url: string): boolean {
-  if (!url) return false;
+function normalizeSupabaseOrigin(url: string): string | null {
+  if (!url) return null;
   try {
     const parsed = new URL(url);
-    return parsed.protocol === 'https:' && parsed.hostname.length > 0;
+    if (parsed.protocol !== 'https:' || parsed.hostname.length === 0) {
+      return null;
+    }
+    // Always use only the project origin (strips accidental /rest/v1, /auth/v1, or trailing slashes)
+    return parsed.origin;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -31,10 +35,11 @@ function isValidAnonKey(key: string): boolean {
   );
 }
 
-const configured = isValidSupabaseUrl(rawSupabaseUrl) && isValidAnonKey(rawSupabaseAnonKey);
+const supabaseOrigin = normalizeSupabaseOrigin(rawSupabaseUrl);
+const configured = supabaseOrigin !== null && isValidAnonKey(rawSupabaseAnonKey);
 
 export const supabase: SupabaseClient | null = configured
-  ? createClient(rawSupabaseUrl, rawSupabaseAnonKey, {
+  ? createClient(supabaseOrigin, rawSupabaseAnonKey, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
