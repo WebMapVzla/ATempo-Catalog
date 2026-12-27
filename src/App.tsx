@@ -8,7 +8,7 @@ import {
   resetInventoryToDefault,
   saveInventory,
 } from './utils/inventoryStorage';
-import { isSupabaseConfigured, supabase } from './lib/supabase';
+import { getSupabaseConfigIssue, isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   deleteWatchInSupabase,
   fetchWatchesFromSupabase,
@@ -95,6 +95,7 @@ export default function App() {
   const [cookiePrefsOpen, setCookiePrefsOpen] = useState(false);
 
   const supabaseEnabled = isSupabaseConfigured();
+  const supabaseConfigIssue = getSupabaseConfigIssue();
 
   // Inventario persistente sincronizado con el catálogo público (Supabase o respaldo local)
   const [inventory, setInventory] = useState<InventoryWatch[]>(() =>
@@ -104,6 +105,7 @@ export default function App() {
     supabaseEnabled
   );
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [authBootstrapError, setAuthBootstrapError] = useState<string | null>(null);
 
   // Sesión de administrador mantenida estrictamente en memoria (o validada contra Supabase Auth)
   const [adminUserEmail, setAdminUserEmail] = useState<string | null>(null);
@@ -133,13 +135,16 @@ export default function App() {
         setInventory(watchesRes.items);
         setStorageError(null);
       } else {
+        setInventory((curr) => (curr.length > 0 ? curr : loadInventory()));
         setStorageError(watchesRes.error ?? 'No se pudo cargar el inventario desde Supabase.');
       }
 
       if (adminRes.authenticated && adminRes.email) {
         setAdminUserEmail(adminRes.email);
+        setAuthBootstrapError(null);
       } else {
         setAdminUserEmail(null);
+        setAuthBootstrapError(adminRes.error ?? null);
       }
 
       setIsLoadingSupabaseInventory(false);
@@ -517,9 +522,14 @@ export default function App() {
           isAuthenticated={adminUserEmail !== null}
           adminEmail={adminUserEmail}
           supabaseEnabled={supabaseEnabled}
+          supabaseConfigIssue={supabaseConfigIssue}
+          authBootstrapError={authBootstrapError}
           isLoadingInventory={isLoadingSupabaseInventory}
           storageError={storageError}
-          onLoginSuccess={(email) => setAdminUserEmail(email)}
+          onLoginSuccess={(email) => {
+            setAuthBootstrapError(null);
+            setAdminUserEmail(email);
+          }}
           onLogout={handleAdminLogout}
           onExitToCatalog={navigateToCatalog}
           onAddWatch={handleAddWatch}

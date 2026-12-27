@@ -37,6 +37,8 @@ interface AdminInventoryAppProps {
   isAuthenticated: boolean;
   adminEmail?: string | null;
   supabaseEnabled: boolean;
+  supabaseConfigIssue?: string | null;
+  authBootstrapError?: string | null;
   isLoadingInventory?: boolean;
   storageError: string | null;
   onLoginSuccess: (adminEmail: string) => void;
@@ -59,6 +61,8 @@ export function AdminInventoryApp({
   isAuthenticated,
   adminEmail,
   supabaseEnabled,
+  supabaseConfigIssue = null,
+  authBootstrapError = null,
   isLoadingInventory = false,
   storageError,
   onLoginSuccess,
@@ -175,6 +179,14 @@ export function AdminInventoryApp({
           setLoginError(`${result.error} (Intento ${nextAttempts} de 5)`);
         }
       }
+    } catch (err) {
+      setLoginPassword('');
+      const detail = err instanceof Error ? err.message : '';
+      setLoginError(
+        detail
+          ? `Error inesperado al conectar con Supabase: ${detail}`
+          : 'Error inesperado al intentar iniciar sesión en Supabase.'
+      );
     } finally {
       setIsSubmittingAuth(false);
     }
@@ -441,9 +453,16 @@ export function AdminInventoryApp({
               >
                 <AlertTriangle className="w-4 h-4 text-[#D9A45B] shrink-0 mt-0.5" aria-hidden="true" />
                 <span>
-                  Base de datos no conectada. Configura <code className="text-[#FAFAFA]">VITE_SUPABASE_URL</code> y{' '}
-                  <code className="text-[#FAFAFA]">VITE_SUPABASE_ANON_KEY</code> para validar cuentas contra la tabla{' '}
-                  <code className="text-[#FAFAFA]">admin_users</code>.
+                  Base de datos no conectada.{' '}
+                  {supabaseConfigIssue ? (
+                    supabaseConfigIssue
+                  ) : (
+                    <>
+                      Configura <code className="text-[#FAFAFA]">VITE_SUPABASE_URL</code> y{' '}
+                      <code className="text-[#FAFAFA]">VITE_SUPABASE_ANON_KEY</code> para validar cuentas contra la tabla{' '}
+                      <code className="text-[#FAFAFA]">admin_users</code>.
+                    </>
+                  )}
                 </span>
               </div>
             )}
@@ -500,12 +519,12 @@ export function AdminInventoryApp({
                 </div>
               </div>
 
-              {loginError && (
+              {(loginError || authBootstrapError) && (
                 <p
                   role="alert"
                   className="text-xs text-[#F87171] bg-[#F87171]/10 border border-[#F87171]/30 rounded px-3 py-2.5"
                 >
-                  {loginError}
+                  {loginError ?? authBootstrapError}
                 </p>
               )}
 

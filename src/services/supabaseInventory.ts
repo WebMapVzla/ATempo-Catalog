@@ -178,6 +178,18 @@ function mapWatchToDbRow(watch: InventoryWatch, sortOrder = 1000) {
   };
 }
 
+function formatSupabaseError(
+  fallback: string,
+  error: { code?: string | null; message?: string | null } | null | undefined
+): string {
+  if (!error) return fallback;
+  const code = sanitizeTextField(error.code ?? '', 24);
+  const detail = sanitizeTextField(error.message ?? '', 120);
+  if (!code && !detail) return fallback;
+  const suffix = [code, detail].filter(Boolean).join(': ');
+  return `${fallback} (${suffix})`;
+}
+
 export async function fetchWatchesFromSupabase(): Promise<{
   ok: boolean;
   items: InventoryWatch[];
@@ -187,27 +199,38 @@ export async function fetchWatchesFromSupabase(): Promise<{
     return { ok: false, items: [], error: 'Supabase no está configurado.' };
   }
 
-  const { data, error } = await supabase
-    .from('watches')
-    .select(
-      'id, brand, model_code, display_name, movement, movement_detail, material, strap_types, water_resistance, details, highlights, has_hardlex, has_luminous, featured_automatic, price_usd, stock, main_image, variants, sort_order, updated_at'
-    )
-    .order('sort_order', { ascending: true })
-    .order('created_at', { ascending: false });
+  try {
+    const { data, error } = await supabase
+      .from('watches')
+      .select(
+        'id, brand, model_code, display_name, movement, movement_detail, material, strap_types, water_resistance, details, highlights, has_hardlex, has_luminous, featured_automatic, price_usd, stock, main_image, variants, sort_order, updated_at'
+      )
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: false });
 
-  if (error) {
+    if (error) {
+      return {
+        ok: false,
+        items: [],
+        error: formatSupabaseError('No se pudo consultar el inventario desde Supabase.', error),
+      };
+    }
+
+    const mapped = ((data ?? []) as SupabaseWatchRow[])
+      .map(mapRowToInventoryWatch)
+      .filter((w): w is InventoryWatch => w !== null);
+
+    return { ok: true, items: mapped };
+  } catch (err) {
+    const detail = sanitizeTextField(err instanceof Error ? err.message : '', 120);
     return {
       ok: false,
       items: [],
-      error: 'No se pudo consultar el inventario desde Supabase.',
+      error: detail
+        ? `Error de conexión al consultar Supabase (${detail}).`
+        : 'Error de conexión al consultar el inventario en Supabase.',
     };
   }
-
-  const mapped = ((data ?? []) as SupabaseWatchRow[])
-    .map(mapRowToInventoryWatch)
-    .filter((w): w is InventoryWatch => w !== null);
-
-  return { ok: true, items: mapped };
 }
 
 /**
@@ -273,7 +296,10 @@ export async function insertWatchInSupabase(
   if (error || !data) {
     return {
       ok: false,
-      error: 'No se pudo guardar el nuevo reloj en Supabase. Verifica que tu sesión sea de administrador.',
+      error: formatSupabaseError(
+        'No se pudo guardar el nuevo reloj en Supabase. Verifica que tu sesión sea de administrador.',
+        error
+      ),
     };
   }
 
@@ -328,7 +354,10 @@ export async function updateWatchInSupabase(
   if (error || !data) {
     return {
       ok: false,
-      error: 'No se pudo actualizar el reloj en Supabase. Verifica tu sesión de administrador.',
+      error: formatSupabaseError(
+        'No se pudo actualizar el reloj en Supabase. Verifica tu sesión de administrador.',
+        error
+      ),
     };
   }
 
@@ -348,7 +377,10 @@ export async function deleteWatchInSupabase(
   if (error) {
     return {
       ok: false,
-      error: 'No se pudo eliminar el reloj en Supabase. Verifica tu sesión de administrador.',
+      error: formatSupabaseError(
+        'No se pudo eliminar el reloj en Supabase. Verifica tu sesión de administrador.',
+        error
+      ),
     };
   }
   return { ok: true };
@@ -366,7 +398,10 @@ export async function seedDefaultCatalogInSupabase(): Promise<
   if (error) {
     return {
       ok: false,
-      error: 'No se pudo importar el catálogo inicial en Supabase. Verifica permisos de administrador.',
+      error: formatSupabaseError(
+        'No se pudo importar el catálogo inicial en Supabase. Verifica permisos de administrador.',
+        error
+      ),
     };
   }
 
@@ -392,41 +427,51 @@ async function fetchAuthorizedAdminRecord(
   }
   const normalizedExpected = expectedEmail.trim().toLowerCase();
 
-  const { data: adminRow, error } = await supabase
-    .from('admin_users')
-    .select('user_id, email')
-    .eq('user_id', userId)
-    .maybeSingle();
+  try {
+    const { data: adminRow, error } = await supabase
+      .from('admin_users')
+      .select('user_id, email')
+      .eq('user_id', userId)
+      .maybeSingle();
 
-  if (error) {
-    const code = sanitizeTextField(error.code ?? '', 20);
-    const msg = sanitizeTextField(error.message ?? '', 120);
+    if (error) {
+      const code = sanitizeTextField(error.code ?? '', 20);
+      const msg = sanitizeTextField(error.message ?? '', 120);
+      return {
+        ok: false,
+        error: `Error al consultar la tabla admin_users (${code || 'DB'}: ${msg || 'verifica que schema.sql esté ejecutado y las políticas RLS estén activas'}).`,
+      };
+    }
+
+    if (!adminRow || typeof adminRow.email !== 'string') {
+      return {
+        ok: false,
+        error: `La cuenta "${normalizedExpected}" inició sesión correctamente, pero no aparece registrada en la tabla admin_users.`,
+      };
+    }
+
+    const normalizedRowEmail = adminRow.email.trim().toLowerCase();
+    if (normalizedRowEmail !== normalizedExpected) {
+      return {
+        ok: false,
+        error: `El correo en admin_users no coincide con "${normalizedExpected}". Verifica el registro en Supabase.`,
+      };
+    }
+
+    return {
+      ok: true,
+      userId: adminRow.user_id,
+      email: normalizedRowEmail,
+    };
+  } catch (err) {
+    const detail = sanitizeTextField(err instanceof Error ? err.message : '', 120);
     return {
       ok: false,
-      error: `Error al consultar la tabla admin_users (${code || 'DB'}: ${msg || 'verifica que schema.sql esté ejecutado y las políticas RLS estén activas'}).`,
+      error: detail
+        ? `No se pudo validar el usuario administrador en Supabase (${detail}).`
+        : 'No se pudo validar el usuario administrador en Supabase.',
     };
   }
-
-  if (!adminRow || typeof adminRow.email !== 'string') {
-    return {
-      ok: false,
-      error: `La cuenta "${normalizedExpected}" inició sesión correctamente, pero no aparece registrada en la tabla admin_users.`,
-    };
-  }
-
-  const normalizedRowEmail = adminRow.email.trim().toLowerCase();
-  if (normalizedRowEmail !== normalizedExpected) {
-    return {
-      ok: false,
-      error: `El correo en admin_users no coincide con "${normalizedExpected}". Verifica el registro en Supabase.`,
-    };
-  }
-
-  return {
-    ok: true,
-    userId: adminRow.user_id,
-    email: normalizedRowEmail,
-  };
 }
 
 export async function verifyCurrentSupabaseAdmin(): Promise<{
@@ -438,27 +483,38 @@ export async function verifyCurrentSupabaseAdmin(): Promise<{
     return { authenticated: false, email: null };
   }
 
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  if (!session?.user || !session.user.email) {
-    return { authenticated: false, email: null };
-  }
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (!session?.user || !session.user.email) {
+      return { authenticated: false, email: null };
+    }
 
-  const check = await fetchAuthorizedAdminRecord(session.user.id, session.user.email);
-  if (!check.ok) {
-    await supabase.auth.signOut();
+    const check = await fetchAuthorizedAdminRecord(session.user.id, session.user.email);
+    if (!check.ok) {
+      await supabase.auth.signOut();
+      return {
+        authenticated: false,
+        email: null,
+        error: check.error,
+      };
+    }
+
+    return {
+      authenticated: true,
+      email: check.email,
+    };
+  } catch (err) {
+    const detail = sanitizeTextField(err instanceof Error ? err.message : '', 120);
     return {
       authenticated: false,
       email: null,
-      error: check.error,
+      error: detail
+        ? `No se pudo verificar la sesión actual en Supabase (${detail}).`
+        : 'No se pudo verificar la sesión actual en Supabase.',
     };
   }
-
-  return {
-    authenticated: true,
-    email: check.email,
-  };
 }
 
 export async function signInSupabaseAdmin(
@@ -477,66 +533,76 @@ export async function signInSupabaseAdmin(
     return { ok: false, error: 'Ingresa un correo electrónico válido y tu contraseña.' };
   }
 
-  const { data, error } = await supabase.auth.signInWithPassword({
-    email,
-    password: passwordInput,
-  });
+  try {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password: passwordInput,
+    });
 
-  if (error || !data.user || !data.user.email) {
-    const rawMsg = (error?.message ?? '').toLowerCase();
-    const cleanDetail = sanitizeTextField(error?.message ?? '', 120);
-    if (rawMsg.includes('email not confirmed')) {
+    if (error || !data.user || !data.user.email) {
+      const rawMsg = (error?.message ?? '').toLowerCase();
+      const cleanDetail = sanitizeTextField(error?.message ?? '', 120);
+      if (rawMsg.includes('email not confirmed')) {
+        return {
+          ok: false,
+          error:
+            'Este correo no está confirmado en Supabase. Activa "Auto Confirm User" o confírmalo en Authentication → Users.',
+        };
+      }
+      if (rawMsg.includes('invalid api key') || rawMsg.includes('api key')) {
+        return {
+          ok: false,
+          error:
+            'La clave pública de Supabase (VITE_SUPABASE_ANON_KEY) no es válida. Verifica la clave en Vercel y haz Redeploy.',
+        };
+      }
+      if (rawMsg.includes('too many requests') || rawMsg.includes('rate limit')) {
+        return {
+          ok: false,
+          error: 'Demasiados intentos en Supabase. Espera un minuto antes de volver a intentar.',
+        };
+      }
+      if (rawMsg.includes('fetch') || rawMsg.includes('network')) {
+        return {
+          ok: false,
+          error:
+            'No se pudo conectar con Supabase. Verifica que VITE_SUPABASE_URL sea correcta y tengas conexión.',
+        };
+      }
+      if (rawMsg.includes('provider') && rawMsg.includes('disabled')) {
+        return {
+          ok: false,
+          error:
+            'El inicio de sesión con Email está desactivado en Supabase (Authentication → Sign In / Providers → Email).',
+        };
+      }
       return {
         ok: false,
-        error:
-          'Este correo no está confirmado en Supabase. Activa "Auto Confirm User" o confírmalo en Authentication → Users.',
+        error: cleanDetail
+          ? `Supabase rechazó el inicio de sesión: ${cleanDetail}`
+          : 'Correo o contraseña incorrectos en Authentication → Users.',
       };
     }
-    if (rawMsg.includes('invalid api key') || rawMsg.includes('api key')) {
+
+    const check = await fetchAuthorizedAdminRecord(data.user.id, data.user.email);
+    if (!check.ok) {
+      await supabase.auth.signOut();
       return {
         ok: false,
-        error:
-          'La clave pública de Supabase (VITE_SUPABASE_ANON_KEY) no es válida. Verifica la clave en Vercel y haz Redeploy.',
+        error: check.error,
       };
     }
-    if (rawMsg.includes('too many requests') || rawMsg.includes('rate limit')) {
-      return {
-        ok: false,
-        error: 'Demasiados intentos en Supabase. Espera un minuto antes de volver a intentar.',
-      };
-    }
-    if (rawMsg.includes('fetch') || rawMsg.includes('network')) {
-      return {
-        ok: false,
-        error:
-          'No se pudo conectar con Supabase. Verifica que VITE_SUPABASE_URL sea correcta y tengas conexión.',
-      };
-    }
-    if (rawMsg.includes('provider') && rawMsg.includes('disabled')) {
-      return {
-        ok: false,
-        error:
-          'El inicio de sesión con Email está desactivado en Supabase (Authentication → Sign In / Providers → Email).',
-      };
-    }
+
+    return { ok: true, email: check.email };
+  } catch (err) {
+    const detail = sanitizeTextField(err instanceof Error ? err.message : '', 120);
     return {
       ok: false,
-      error: cleanDetail
-        ? `Supabase rechazó el inicio de sesión: ${cleanDetail}`
-        : 'Correo o contraseña incorrectos en Authentication → Users.',
+      error: detail
+        ? `Error de conexión al iniciar sesión en Supabase (${detail}).`
+        : 'Error de conexión al intentar iniciar sesión en Supabase. Verifica tu red y VITE_SUPABASE_URL.',
     };
   }
-
-  const check = await fetchAuthorizedAdminRecord(data.user.id, data.user.email);
-  if (!check.ok) {
-    await supabase.auth.signOut();
-    return {
-      ok: false,
-      error: check.error,
-    };
-  }
-
-  return { ok: true, email: check.email };
 }
 
 export async function signOutSupabaseAdmin(): Promise<void> {
